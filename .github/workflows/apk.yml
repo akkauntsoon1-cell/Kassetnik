@@ -1,0 +1,391 @@
+name: APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Create project
+        run: |
+          set -e
+          cat > settings.gradle <<'EOF_KAS'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "Kassetnik"
+          include ':app'
+          EOF_KAS
+          cat > build.gradle <<'EOF_KAS'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF_KAS
+          mkdir -p app
+          cat > app/build.gradle <<'EOF_KAS'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'app.kassetnik'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'app.kassetnik'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF_KAS
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF_KAS'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="Кассетник" android:icon="@drawable/icon"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:screenOrientation="portrait"
+                      android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF_KAS
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/icon.xml <<'EOF_KAS'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+              <path android:fillColor="#D4532F" android:pathData="M4,9h40v30h-40z"/>
+              <path android:fillColor="#FFF0C4" android:pathData="M8,13h32v18h-32z"/>
+              <path android:fillColor="#1B1022" android:pathData="M15,22a4,4 0,1 0,8 0a4,4 0,1 0,-8 0M25,22a4,4 0,1 0,8 0a4,4 0,1 0,-8 0"/>
+          </vector>
+          EOF_KAS
+          mkdir -p app/src/main/java/app/kassetnik
+          cat > app/src/main/java/app/kassetnik/MainActivity.java <<'EOF_KAS'
+          package app.kassetnik;
+
+          import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.webkit.*;
+          import java.io.IOException;
+
+          public class MainActivity extends Activity {
+              private static final String HOME = "https://kassetnik.invalid/index.html";
+              private static final int PICK = 1;
+              private WebView web;
+              private ValueCallback<Uri[]> pending;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  web = new WebView(this);
+                  setContentView(web);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                          if (!HOME.equals(r.getUrl().toString())) return null;
+                          try {
+                              return new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html"));
+                          } catch (IOException e) {
+                              return null;
+                          }
+                      }
+                  });
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                          if (pending != null) pending.onReceiveValue(null);
+                          pending = cb;
+                          Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                          i.addCategory(Intent.CATEGORY_OPENABLE);
+                          i.setType("audio/*");
+                          i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                          startActivityForResult(i, PICK);
+                          return true;
+                      }
+                  });
+                  web.loadUrl(HOME);
+              }
+
+              @Override
+              protected void onActivityResult(int request, int result, Intent data) {
+                  if (request != PICK || pending == null) return;
+                  Uri[] uris = null;
+                  if (result == RESULT_OK && data != null) {
+                      ClipData clip = data.getClipData();
+                      if (clip != null) {
+                          uris = new Uri[clip.getItemCount()];
+                          for (int i = 0; i < uris.length; i++) uris[i] = clip.getItemAt(i).getUri();
+                      } else if (data.getData() != null) {
+                          uris = new Uri[] { data.getData() };
+                      }
+                  }
+                  pending.onReceiveValue(uris);
+                  pending = null;
+              }
+
+              @Override
+              public void onBackPressed() {
+                  moveTaskToBack(true);
+              }
+
+              @Override
+              protected void onDestroy() {
+                  web.destroy();
+                  super.onDestroy();
+              }
+          }
+          EOF_KAS
+          mkdir -p app/src/main/assets
+          cat > app/src/main/assets/index.html <<'EOF_KAS'
+          <!DOCTYPE html>
+          <html lang="ru">
+          <head>
+          <meta charset="utf-8">
+          <title>Кассетник</title>
+          <meta name="claude:search" content="Кассетник — музыкальный плеер в виде кассетной деки. Вы выбираете песни с телефона, вставляете кассету и слушаете: крутятся катушки, качаются стрелки L и R, бежит волна.">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <style>
+          *{box-sizing:border-box}
+          body{margin:0;min-height:100vh;color:#fff3dc;font-family:system-ui,sans-serif;background:radial-gradient(circle at 12% 0,#ffcf8a 0,#b9685a 20%,#4a3560 52%,#1d1a38 100%) fixed #1d1a38}
+          main{max-width:420px;margin:0 auto;padding:18px 18px 28px;display:flex;flex-direction:column;gap:14px}
+          h1{margin:0;font-size:24px;letter-spacing:2px;text-align:center;text-shadow:0 3px 0 #2a1730}
+          button{font:inherit;cursor:pointer}
+          [hidden]{display:none!important}
+          .key{border:0;border-radius:16px;min-height:66px;background:linear-gradient(160deg,#8a6488,#3c2850);color:#fff3dc;box-shadow:0 7px 0 #140c1c;font-size:18px}
+          .key:active{transform:translateY(6px);box-shadow:0 1px 0 #140c1c}
+          .gold{background:linear-gradient(160deg,#ffe09a,#e08a2e);color:#35202c;box-shadow:0 7px 0 #7d3d24;font-weight:700}
+          .tapeRow{display:flex;gap:8px}
+          .label{flex:1;text-align:left;border:0;border-left:34px solid #c4471d;border-radius:12px;padding:12px 14px;background:linear-gradient(135deg,#fff8e4,#e9caa0);color:#35202c;box-shadow:0 5px 0 #2a1730;font-family:cursive;font-size:22px;font-weight:700;overflow-wrap:anywhere}
+          .label small{display:block;font:13px system-ui,sans-serif}
+          .del{border:0;border-radius:12px;width:48px;background:#3c2850;color:#fff3dc}
+          </style>
+          </head>
+          <body>
+          <main>
+          <h1>КАССЕТНИК</h1>
+
+          <section id="shelf" style="display:flex;flex-direction:column;gap:14px">
+            <p style="margin:0;text-align:center">Выберите песни, и получится кассета. Коснитесь её, чтобы вставить в деку.</p>
+            <div id="tapes" style="display:flex;flex-direction:column;gap:12px"></div>
+            <button class="key gold" id="add">+ Записать кассету из песен</button>
+            <input id="files" type="file" accept="audio/*" multiple hidden>
+            <p id="note" role="status" style="margin:0;text-align:center;font-size:14px"></p>
+          </section>
+
+          <section id="player" hidden style="display:flex;flex-direction:column;gap:14px">
+            <style>
+            @keyframes drop{0%{transform:translateY(-190px) rotate(-7deg)}75%{transform:translateY(6px) rotate(1deg)}100%{transform:translateY(0)}}
+            @keyframes spin{to{transform:rotate(360deg)}}
+            .drop #tape{animation:drop 1.3s cubic-bezier(.45,.05,.55,1) both}
+            .reel{transform-box:fill-box;transform-origin:center;animation:spin 2.6s linear infinite paused}
+            .playing .reel{animation-play-state:running}
+            .vu{height:58px;border-radius:14px;overflow:hidden;position:relative;background:linear-gradient(160deg,#fff0c4,#e7a866);color:#35202c;padding:6px 10px;font-weight:700;box-shadow:inset 0 4px 10px rgba(60,20,40,.45),0 4px 0 #2a1730}
+            .needle{position:absolute;left:50%;bottom:0;width:3px;height:46px;background:#8f1f22;transform-origin:50% 100%;transform:rotate(-38deg)}
+            </style>
+            <div id="deck">
+            <svg viewBox="0 0 350 300" width="100%" role="img" aria-label="Кассета в деке">
+              <defs>
+                <linearGradient id="bd" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb06a"/><stop offset=".4" stop-color="#d4532f"/><stop offset="1" stop-color="#6d2440"/></linearGradient>
+                <linearGradient id="pp" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff8e4"/><stop offset=".6" stop-color="#f3dcb2"/><stop offset="1" stop-color="#b99aa0"/></linearGradient>
+                <radialGradient id="mt" cx=".3" cy=".25" r=".9"><stop offset="0" stop-color="#fff"/><stop offset=".55" stop-color="#d9c4a4"/><stop offset="1" stop-color="#6a4f6e"/></radialGradient>
+              </defs>
+              <ellipse cx="180" cy="286" rx="165" ry="12" fill="#0b0614" opacity=".45"/>
+              <path d="M322 30l20 16v214l-20 18z" fill="#4a1c38"/>
+              <rect x="8" y="14" width="318" height="264" rx="30" fill="url(#bd)"/>
+              <path d="M14 108V44q0-24 26-24h240" fill="none" stroke="#ffe0a8" stroke-width="4" stroke-linecap="round"/>
+              <path d="M320 66v180q0 24-28 26H90" fill="none" stroke="#8d7ad0" stroke-width="3" stroke-linecap="round"/>
+              <rect x="24" y="32" width="286" height="208" rx="18" fill="#1b1022"/>
+              <g id="tape">
+                <rect x="36" y="44" width="256" height="176" rx="14" fill="#5a3a48"/>
+                <rect x="48" y="56" width="232" height="122" rx="8" fill="url(#pp)"/>
+                <rect x="48" y="92" width="232" height="11" fill="#eaa23a"/><rect x="48" y="103" width="232" height="7" fill="#c4471d"/>
+                <text id="tapeName" x="62" y="84" font-family="cursive" font-size="23" font-weight="700" fill="#35202c"></text>
+                <rect x="78" y="116" width="172" height="54" rx="27" fill="#1b1022"/>
+                <rect x="136" y="128" width="56" height="30" rx="4" fill="#4a2c30"/>
+                <g class="reel"><circle cx="106" cy="143" r="21" fill="url(#mt)"/><path d="M106 124v38M90 134l32 19M90 153l32-19" stroke="#35202c" stroke-width="5"/><circle cx="106" cy="143" r="7" fill="#1b1022"/></g>
+                <g class="reel"><circle cx="222" cy="143" r="21" fill="url(#mt)"/><path d="M222 124v38M206 134l32 19M206 153l32-19" stroke="#35202c" stroke-width="5"/><circle cx="222" cy="143" r="7" fill="#1b1022"/></g>
+                <path d="M92 220l14-30h116l14 30z" fill="#3a2338"/>
+              </g>
+              <path d="M40 36h90L60 236H28V52z" fill="#fff" opacity=".1"/>
+              <circle cx="44" cy="258" r="7" fill="url(#mt)"/><circle cx="290" cy="258" r="7" fill="url(#mt)"/><circle cx="167" cy="258" r="6" fill="#8dffb0"/>
+            </svg>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+              <div class="vu">L<div class="needle" id="nl"></div></div>
+              <div class="vu">R<div class="needle" id="nr"></div></div>
+            </div>
+            <canvas id="wave" width="700" height="100" aria-hidden="true" style="width:100%;height:50px"></canvas>
+            <div style="text-align:center"><div id="title" style="font-size:21px;font-weight:700;overflow-wrap:anywhere"></div><div id="count" style="font-size:14px"></div></div>
+            <div>
+              <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Перемотка" style="width:100%;accent-color:#ffd07a">
+              <div style="display:flex;justify-content:space-between;font-size:13px"><span id="now">0:00</span><span id="dur">0:00</span></div>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding-bottom:8px">
+              <button class="key" id="prev" aria-label="Назад">◀◀</button>
+              <button class="key gold" id="play" aria-label="Играть или пауза">▶</button>
+              <button class="key" id="next" aria-label="Вперёд">▶▶</button>
+              <button class="key" id="eject" aria-label="Вынуть кассету">⏏</button>
+            </div>
+          </section>
+          </main>
+          <script>
+          const $ = id => document.getElementById(id);
+          const audio = new Audio();
+          let tapes = [], tape = null, index = 0, url = null, ctx = null, left, right, db = null;
+
+          function openDb() {
+            return new Promise(res => {
+              try {
+                const r = indexedDB.open('kassetnik', 1);
+                r.onupgradeneeded = () => r.result.createObjectStore('tapes', { keyPath: 'id' });
+                r.onsuccess = () => res(r.result);
+                r.onerror = () => res(null);
+              } catch (e) { res(null); }
+            });
+          }
+          function store(change) {
+            return new Promise(res => {
+              if (!db) return res(false);
+              try {
+                const t = db.transaction('tapes', 'readwrite');
+                change(t.objectStore('tapes'));
+                t.oncomplete = () => res(true);
+                t.onerror = t.onabort = () => res(false);
+              } catch (e) { res(false); }
+            });
+          }
+          function renderShelf() {
+            $('tapes').textContent = '';
+            for (const t of tapes) {
+              const row = document.createElement('div'); row.className = 'tapeRow';
+              const b = document.createElement('button'); b.className = 'label'; b.textContent = t.name;
+              const s = document.createElement('small'); s.textContent = 'Песен: ' + t.songs.length; b.append(s);
+              b.onclick = () => insert(t);
+              const d = document.createElement('button'); d.className = 'del'; d.textContent = '✕';
+              d.setAttribute('aria-label', 'Убрать кассету ' + t.name);
+              d.onclick = () => {
+                if (d.dataset.sure) { tapes = tapes.filter(x => x !== t); store(s => s.delete(t.id)); renderShelf(); }
+                else { d.dataset.sure = 1; d.textContent = 'Да?'; setTimeout(() => { delete d.dataset.sure; d.textContent = '✕'; }, 3000); }
+              };
+              row.append(b, d); $('tapes').append(row);
+            }
+          }
+          $('add').onclick = () => $('files').click();
+          $('files').onchange = async e => {
+            const songs = [...e.target.files].map(f => ({ name: f.name.replace(/\.[^.]+$/, ''), file: f }));
+            e.target.value = '';
+            if (!songs.length) return;
+            const t = { id: Date.now(), name: 'Кассета ' + (tapes.length + 1), songs };
+            tapes.push(t); renderShelf();
+            const saved = await store(s => s.put(t));
+            $('note').textContent = saved ? '' : 'Не удалось сохранить: после закрытия песни нужно выбрать снова.';
+          };
+          function click() {
+            if (!ctx) return;
+            const o = ctx.createOscillator(), g = ctx.createGain();
+            o.type = 'square'; o.frequency.value = 90; g.gain.setValueAtTime(.25, ctx.currentTime);
+            g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + .09);
+            o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + .1);
+          }
+          function setupAudio() {
+            if (ctx) { ctx.resume(); return; }
+            try {
+              ctx = new AudioContext();
+              const src = ctx.createMediaElementSource(audio), split = ctx.createChannelSplitter(2);
+              left = ctx.createAnalyser(); right = ctx.createAnalyser(); left.fftSize = right.fftSize = 1024;
+              const up = ctx.createGain(); up.channelCount = 2; up.channelCountMode = 'explicit';
+              src.connect(ctx.destination); src.connect(up); up.connect(split);
+              split.connect(left, 0); split.connect(right, 1);
+            } catch (e) { left = right = null; }
+          }
+          function insert(t) {
+            setupAudio();
+            tape = t;
+            $('shelf').hidden = true; $('player').hidden = false;
+            $('tapeName').textContent = t.name;
+            const d = $('deck'); d.classList.remove('drop'); void d.offsetWidth; d.classList.add('drop');
+            load(0);
+            const mine = url;
+            setTimeout(() => { if (tape === t && url === mine) { click(); start(); } }, 1300);
+          }
+          function load(i) {
+            index = (i + tape.songs.length) % tape.songs.length;
+            if (url) URL.revokeObjectURL(url);
+            url = URL.createObjectURL(tape.songs[index].file);
+            audio.src = url;
+            $('title').textContent = tape.songs[index].name;
+            $('count').textContent = 'трек ' + (index + 1) + ' из ' + tape.songs.length;
+            $('seek').value = 0; $('now').textContent = $('dur').textContent = '0:00';
+            if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: tape.songs[index].name, artist: tape.name });
+          }
+          function start() { audio.play().catch(() => { $('count').textContent = 'Нажмите ▶. Если тихо, этот файл не открывается.'; }); }
+          function skip(step) { load(index + step); start(); }
+          $('play').onclick = () => { setupAudio(); audio.paused ? start() : audio.pause(); };
+          $('prev').onclick = () => audio.currentTime > 3 ? audio.currentTime = 0 : skip(-1);
+          $('next').onclick = () => skip(1);
+          $('eject').onclick = () => { click(); tape = null; audio.pause(); $('player').hidden = true; $('shelf').hidden = false; };
+          const fmt = s => isFinite(s) ? Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') : '0:00';
+          audio.ontimeupdate = () => { $('now').textContent = fmt(audio.currentTime); if (audio.duration) $('seek').value = audio.currentTime / audio.duration * 1000; };
+          audio.ondurationchange = () => $('dur').textContent = fmt(audio.duration);
+          $('seek').oninput = e => { if (audio.duration) audio.currentTime = e.target.value / 1000 * audio.duration; };
+          audio.onplay = () => { $('player').classList.add('playing'); $('play').textContent = '❚❚'; };
+          audio.onpause = () => { $('player').classList.remove('playing'); $('play').textContent = '▶'; };
+          audio.onended = () => skip(1);
+          if ('mediaSession' in navigator) {
+            const h = { play: start, pause: () => audio.pause(), previoustrack: () => tape && skip(-1), nexttrack: () => tape && skip(1) };
+            for (const k in h) try { navigator.mediaSession.setActionHandler(k, h[k]); } catch (e) {}
+          }
+          const data = new Uint8Array(1024), g = $('wave').getContext('2d');
+          function level(a) {
+            if (!a || audio.paused) return 0;
+            a.getByteTimeDomainData(data);
+            let s = 0; for (const v of data) s += ((v - 128) / 128) ** 2;
+            return Math.min(1, Math.sqrt(s / data.length) * 3);
+          }
+          function draw() {
+            requestAnimationFrame(draw);
+            if ($('player').hidden) return;
+            const l = level(left), r = level(right);
+            $('nl').style.transform = 'rotate(' + (-38 + l * 76) + 'deg)';
+            $('nr').style.transform = 'rotate(' + (-38 + r * 76) + 'deg)';
+            g.clearRect(0, 0, 700, 100);
+            if (left && !audio.paused) left.getByteTimeDomainData(data); else data.fill(128);
+            [['#8d7ad0', 1.2, 90], ['#d4532f', .9, 40], ['#ffd07a', .65, 0]].forEach(([color, gain, shift]) => {
+              g.strokeStyle = color; g.lineWidth = 5; g.beginPath();
+              for (let x = 0; x <= 700; x += 10) {
+                const y = 50 + Math.max(-46, Math.min(46, (data[(x + shift) % 1024] - 128) * gain));
+                x ? g.lineTo(x, y) : g.moveTo(x, y);
+              }
+              g.stroke();
+            });
+          }
+          draw();
+          openDb().then(d => {
+            db = d;
+            if (!db) return;
+            const r = db.transaction('tapes').objectStore('tapes').getAll();
+            r.onsuccess = () => { tapes = r.result.concat(tapes); renderShelf(); };
+          });
+          </script>
+          </body>
+          </html>
+          EOF_KAS
+      - run: gradle assembleDebug
+      - run: gh release create "v${{ github.run_number }}" app/build/outputs/apk/debug/app-debug.apk --repo "$GITHUB_REPOSITORY" --title Kassetnik
+        env:
+          GH_TOKEN: ${{ github.token }}
